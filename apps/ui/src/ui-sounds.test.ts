@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import {afterEach,expect,it,vi} from 'vitest';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {playUiSound,setUiSoundsEnabled,uiSoundsEnabled} from './ui-sounds';
+beforeEach(()=>{vi.spyOn(document,"hasFocus").mockReturnValue(true);});
 afterEach(()=>{setUiSoundsEnabled(true);vi.unstubAllGlobals();vi.restoreAllMocks();});
 it('plays quietly, replaces overlapping sounds and stops immediately on mute',async()=>{
  const created:any[]=[];vi.stubGlobal('Audio',class{volume=1;pause=vi.fn();play=vi.fn().mockResolvedValue(undefined);constructor(public src:string){created.push(this);}});
@@ -13,4 +14,9 @@ it('plays quietly, replaces overlapping sounds and stops immediately on mute',as
 it('handles autoplay denial without throwing or changing app behaviour',async()=>{
  vi.stubGlobal('Audio',class{volume=1;pause=vi.fn();play=vi.fn().mockRejectedValue(new Error('NotAllowedError'));});
  setUiSoundsEnabled(true);expect(await playUiSound('open')).toBe(false);
+});
+
+it("suppresses sound while the dashboard is unfocused",async()=>{
+ vi.mocked(document.hasFocus).mockReturnValue(false);
+ expect(await playUiSound("alert")).toBe(false);
 });

@@ -51,7 +51,7 @@ export function mountWhatsAppWarnings(doc,api=globalThis.chrome){
    clearRecord(node);records.set(node,{text,direction,historyKey,badge:null});
    if(text.length>4096)continue;
    const result=explainMessage(text);if(result.risk!=='suspicious'&&!isMessageCandidate(text))continue;
-   if(api?.runtime?.sendMessage){
+   if(direction==="incoming"&&api?.runtime?.sendMessage){
     const cleanup=mountMessageAi(node,text,api,{history,candidateOnly:true,clickToReveal:true,onVerdict:verdict=>{const record=records.get(node);if(node.isConnected&&record?.text===text){const card=Array.from(node.children).find(n=>n.hasAttribute('data-sentinel-ai'));if(card){if(verdict==='likely')card.setAttribute('data-sentinel-flagged','');else card.removeAttribute('data-sentinel-flagged');}}},isCurrent:()=>node.isConnected&&records.get(node)?.text===text&&records.get(node)?.historyKey===historyKey});
     records.set(node,{text,direction,historyKey,badge:null,cleanup});continue;
    }
@@ -68,8 +68,7 @@ export function mountWhatsAppWarnings(doc,api=globalThis.chrome){
    limits.textContent=direction==='unknown'?'Direction unknown · Local clues, not proof of fraud.':'Verify unusual requests through another channel.';
    detail.append(summary,limits);
    button.onclick=()=>{detail.hidden=!detail.hidden;button.setAttribute('aria-expanded',String(!detail.hidden));};
-   shadow.append(button,detail);badge.hidden=!!api?.runtime?.sendMessage;node.append(badge);records.set(node,{text,direction,historyKey,badge});
-   if(api?.runtime?.sendMessage){const cleanup=mountMessageAi(detail,text,api,{history,candidateOnly:true,clickToReveal:true,onVerdict:verdict=>{if(node.isConnected&&records.get(node)?.text===text){badge.hidden=verdict!=='likely';button.textContent='Potential scam';}},isCurrent:()=>node.isConnected&&records.get(node)?.text===text&&records.get(node)?.historyKey===historyKey});records.set(node,{text,direction,historyKey,badge,cleanup});detail.hidden=false;button.setAttribute('aria-expanded','true');}
+   shadow.append(button,detail);node.append(badge);records.set(node,{text,direction,historyKey,badge});
   }
  }
  function schedule(mutations){
