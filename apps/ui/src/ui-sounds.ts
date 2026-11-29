@@ -25,7 +25,7 @@ let current:HTMLAudioElement|null=null,currentKind:UiSound|null=null,lastAt=-Inf
 export const uiSoundsEnabled=()=>enabled;
 export function setUiSoundsEnabled(value:boolean){enabled=value;try{localStorage.setItem('sentinel-ui-sounds',value?'on':'off');}catch{}if(!value){current?.pause();navigationSource?.stop();navigationSource=null;current=null;}}
 export async function playUiSound(kind:UiSound){
- if(!enabled||typeof Audio==='undefined'||document.hidden)return false;
+ if(!enabled||typeof Audio==='undefined'||document.hidden||!document.hasFocus())return false;
  const now=performance.now();if(lastKind===kind&&now-lastAt<(kind==='error'?2000:75))return false;
  if(kind==='navigation'&&navigationContext&&navigationBuffer){
   lastKind=kind;lastAt=now;current?.pause();navigationSource?.stop();const source=navigationContext.createBufferSource(),gain=navigationContext.createGain();gain.gain.value=.16;source.buffer=navigationBuffer;source.connect(gain);gain.connect(navigationContext.destination);navigationSource=source;void navigationContext.resume().catch(()=>{});source.start();return true;

@@ -92,7 +92,7 @@ public sealed class SentinelGlassConsole : Window
             if (standalone) {
                 instance = new Mutex(false, "Local\\SentinelDesktopApp");
                 try { owns = instance.WaitOne(0); } catch (AbandonedMutexException) { owns = true; }
-                if (!owns) { EventWaitHandle signal;if(EventWaitHandle.TryOpenExisting(AppEventName,out signal)){using(signal)signal.Set();}return; }
+                if (!owns) { if(Array.IndexOf(args,"--tray")>=0)return; EventWaitHandle signal;if(EventWaitHandle.TryOpenExisting(AppEventName,out signal)){using(signal)signal.Set();}return; }
                 startupStage="Windows Hello";if(!HelloStartup.Require())return;startupStage="runtime";
                 string configPath = Path.Combine(here, "demo-runtime.json");
                 if(File.Exists(configPath)) File.Delete(configPath);
@@ -199,8 +199,8 @@ public sealed class SentinelGlassConsole : Window
             tray.ContextMenuStrip=menu;
             tray.MouseClick += delegate(object sender,System.Windows.Forms.MouseEventArgs e) { if(e.Button==System.Windows.Forms.MouseButtons.Left)Dispatcher.Invoke(new Action(OpenFromTray)); };
             Closing += delegate(object sender,System.ComponentModel.CancelEventArgs e) { if(!quitting) { e.Cancel=true; HideToTray(); } };
-            // Keep the dashboard visible when switching apps; still revoke displayed secrets.
-            Deactivated += delegate { Dispatcher.BeginInvoke(new Action(delegate { if(!IsActive&&!dragging&&!actionDialog&&!selectionRequest&&!quitting&&!UsbAdmissionControl.IsOpen) ClearVisibleSecrets(); }),DispatcherPriority.Background); };
+            // Owned approval dialogs can temporarily take focus from the dashboard.
+            Deactivated += delegate { Dispatcher.BeginInvoke(new Action(delegate { if(!IsActive&&!dragging&&!actionDialog&&!selectionRequest&&!quitting&&!UsbAdmissionControl.IsOpen&&IsVisible) HideToTray(); }),DispatcherPriority.Background); };
             duckyPolicyTimer.Interval=TimeSpan.FromSeconds(2);
             duckyPolicyTimer.Tick+=delegate{var state=DuckyPolicyControl.Read();if(lastDuckyPolicyState!=null&&lastDuckyPolicyState!=state.State){if(state.State=="driver_unavailable")NotifyDucky("The profiled Ducky has no installed driver while its hold is armed.");else if(state.State=="off"&&(lastDuckyPolicyState=="armed"||lastDuckyPolicyState=="driver_unavailable"))NotifyDucky("Ducky hold rule removed. Reconnect the device.");}lastDuckyPolicyState=state.State;};
             duckyPolicyTimer.Start();
@@ -214,8 +214,18 @@ public sealed class SentinelGlassConsole : Window
 
     void ClearVisibleSecrets() { try{if(view.CoreWebView2!=null)view.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"vault-clear\"}");}catch{} }
     void HideToTray() { ClearVisibleSecrets(); ShowInTaskbar=false; Hide(); }
-    void NotifyScan(string text){if(closing)return;AlertSound.Play();if(tray!=null)tray.ShowBalloonTip(5000,"Sentinel scan",text,System.Windows.Forms.ToolTipIcon.Info);}
-    void NotifyDucky(string text){if(tray!=null&&!closing)tray.ShowBalloonTip(5000,"Sentinel USB Guard",text,System.Windows.Forms.ToolTipIcon.Info);}
+    void PlayForegroundAlert(){if(IsVisible&&IsActive)AlertSound.Play();}
+    void NotifyScan(string text){if(closing)return;PlayForegroundAlert();ShowDeviceNotice("scan","Scan update",text);}
+    void NotifyDucky(string text){ShowDeviceNotice("usb","USB Guard update",text);}
+    Window deviceNotice;
+    void ShowDeviceNotice(string source,string heading,string text){
+        if(closing||tray==null)return;
+        if(deviceNotice!=null)deviceNotice.Close();
+        var card=SentinelAiNotification.Create(source,text,OpenFromTray,heading,"Open Sentinel");
+        deviceNotice=card;
+        card.Closed+=delegate{if(deviceNotice==card)deviceNotice=null;};
+        card.Show();
+    }
     async void OpenDuckyControl(){
         if(actionDialog||selectionRequest)return;
         actionDialog=true;
@@ -284,7 +294,7 @@ public sealed class SentinelGlassConsole : Window
         object raw;if(!inbox.TryGetValue("handoff",out raw))return;var handoff=raw as Dictionary<string,object>;if(handoff==null)return;
         var finding=handoff["finding"] as Dictionary<string,object>;if(finding==null)return;string reference=finding["ref"] as string;
         if(!System.Text.RegularExpressions.Regex.IsMatch(reference??"","^[a-f0-9]{32}$"))return;
-        if(focus){OpenFromTray();string delivered=await view.CoreWebView2.ExecuteScriptAsync("(()=>{if(document.documentElement.dataset.sentinelAiReady!=='true')return false;delete document.documentElement.dataset.sentinelAiHandoffAck;window.dispatchEvent(new CustomEvent('sentinel-ai-handoff',{detail:"+json.Serialize(handoff)+"}));return document.documentElement.dataset.sentinelAiHandoffAck==='"+reference+"';})()");if(delivered!="true")throw new IOException("Assistant interface is not ready.");}
+        if(focus){string delivered=await view.CoreWebView2.ExecuteScriptAsync("(()=>{if(document.documentElement.dataset.sentinelAiReady!=='true')return false;delete document.documentElement.dataset.sentinelAiHandoffAck;window.dispatchEvent(new CustomEvent('sentinel-ai-handoff',{detail:"+json.Serialize(handoff)+"}));return document.documentElement.dataset.sentinelAiHandoffAck==='"+reference+"';})()");if(delivered!="true")throw new IOException("Assistant interface is not ready.");}
         NotifyAi(reference,finding["source"] as string,"A message is ready to review in SentinelAI. Open it for the explanation and suggested next steps.");
     }
     readonly HashSet<string> aiNotified=new HashSet<string>();
@@ -294,7 +304,7 @@ public sealed class SentinelGlassConsole : Window
         var card=SentinelAiNotification.Create(source,explanation,async delegate{
             OpenFromTray();try{await view.CoreWebView2.ExecuteScriptAsync("window.dispatchEvent(new CustomEvent('sentinel-ai-focus',{detail:'"+reference+"'}))");}catch{}
         });
-        AlertSound.Play();card.Show();
+        PlayForegroundAlert();card.Show();
     }
 
     async void RuntimeMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -313,7 +323,7 @@ public sealed class SentinelGlassConsole : Window
             string method = request["method"] as string;
             if(raw.Length>4096&&method!="ai.history.save"){Reply(id,new{error="invalid_request"});return;}
             if (id == null || !System.Text.RegularExpressions.Regex.IsMatch(id, "^[a-zA-Z0-9_-]{1,64}$")) return;
-            if(method=="ui.alert"){var alert=request["data"] as Dictionary<string,object>;if(alert==null||alert.Count!=1||!alert.ContainsKey("kind")||Array.IndexOf(new[]{"alert","error","notification"},alert["kind"] as string)<0)throw new InvalidOperationException();AlertSound.Play();Reply(id,new{ok=true});return;}
+            if(method=="ui.alert"){var alert=request["data"] as Dictionary<string,object>;if(alert==null||alert.Count!=1||!alert.ContainsKey("kind")||Array.IndexOf(new[]{"alert","error","notification"},alert["kind"] as string)<0)throw new InvalidOperationException();PlayForegroundAlert();Reply(id,new{ok=true});return;}
             if(method=="ui.sound"){var settings=request["data"] as Dictionary<string,object>;if(settings==null||settings.Count!=1||!settings.ContainsKey("enabled")||!(settings["enabled"] is bool))throw new InvalidOperationException();AlertSound.SetEnabled((bool)settings["enabled"]);Reply(id,new{ok=true});return;}
             if(method=="password.vault"){
                 var input=request["data"] as Dictionary<string,object>;if(input==null||input.Count!=2||!input.ContainsKey("action")||!input.ContainsKey("data"))throw new InvalidOperationException();string operation=input["action"] as string;var payload=input["data"] as Dictionary<string,object>;if(payload==null)throw new InvalidOperationException();
